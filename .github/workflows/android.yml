@@ -16,14 +16,45 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Unpack project zip
+      - name: Unpack project zip if needed
         run: |
-          if [ ! -f settings.gradle.kts ] && ls ./*.zip >/dev/null 2>&1; then
-            echo "Unpacking project"
-            unzip -o -q "$(ls ./*.zip | head -n1)" -d _unzipped
-            cp -a _unzipped/*/. .
+          if [ ! -f settings.gradle.kts ]; then
+            ZIP=$(find . -maxdepth 1 -name '*.zip' -print -quit)
+            if [ -z "$ZIP" ]; then
+              echo "::error::Project ZIP not found"
+              exit 1
+            fi
+            mkdir -p _unzipped
+            unzip -o -q "$ZIP" -d _unzipped
+            ROOT=$(find _unzipped -name settings.gradle.kts -print -quit | xargs dirname)
+            test -n "$ROOT" || { echo "::error::Gradle project not found in ZIP"; exit 1; }
+            cp -a "$ROOT"/. .
           fi
-          test -f settings.gradle.kts || { echo "::error::settings.gradle.kts not found"; exit 1; }
+
+          test -f settings.gradle.kts || {
+            echo "::error::settings.gradle.kts not found"
+            exit 1
+          }
+
+      - name: Verify TakeoverScreen imports
+        run: |
+          FILE="app/src/main/java/com/projecttakeover/app/ui/TakeoverScreen.kt"
+          test -f "$FILE" || {
+            echo "::error::TakeoverScreen.kt not found"
+            exit 1
+          }
+
+          grep -n 'KeyboardOptions' "$FILE"
+
+          if grep -q 'androidx.compose.ui.text.input.KeyboardOptions' "$FILE"; then
+            echo "::error::Incorrect KeyboardOptions import found"
+            exit 1
+          fi
+
+          grep -q 'import androidx.compose.foundation.text.KeyboardOptions' "$FILE" || {
+            echo "::error::Correct KeyboardOptions import is missing"
+            exit 1
+          }
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
