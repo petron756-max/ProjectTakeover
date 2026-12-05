@@ -1,0 +1,80 @@
+
+name: Android Build and Test
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack project zip
+        run: |
+          if [ ! -f settings.gradle.kts ] && ls ./*.zip >/dev/null 2>&1; then
+            echo "Unpacking project"
+            unzip -o -q "$(ls ./*.zip | head -n1)" -d _unzipped
+            cp -a _unzipped/*/. .
+          fi
+          test -f settings.gradle.kts || { echo "::error::settings.gradle.kts not found"; exit 1; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Read Gradle version
+        id: gv
+        run: |
+          V=$(sed -n 's#.*gradle-\([0-9.]*\)-bin\.zip.*#\1#p' gradle/wrapper/gradle-wrapper.properties)
+          test -n "$V" || { echo "::error::Could not read Gradle version"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gv.outputs.version }}
+
+      - name: Generate wrapper if missing
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version "${{ steps.gv.outputs.version }}" --distribution-type bin
+          fi
+          chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectTakeover-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports
+            app/build/test-results
+          if-no-files-found: ignore
+
+      - name: Report failure
+        if: failure()
+        run: echo "::error title=Build or tests failed::Open the failed step or download reports."
